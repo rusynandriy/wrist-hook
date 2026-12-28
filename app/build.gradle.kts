@@ -41,6 +41,7 @@ android {
             applicationIdSuffix = ".beta"
             versionNameSuffix = "-beta1"
             matchingFallbacks += "release"
+            isDebuggable = project.hasProperty("debuggableBeta") // emulator tests only
             signingConfig = signingConfigs.findByName("local") ?: signingConfigs.getByName("debug")
         }
     }

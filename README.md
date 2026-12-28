@@ -41,6 +41,13 @@ five-line server on your LAN.
   auto-stop on silence, max recording length (30 s – 10 min, default 5 min),
   accent color (red / blue / green / amber / violet).
 
+- **Two-way (optional)**: if the address ends in `/v1/notes`, the endpoint can
+  answer. The note carries a note id and a conversation id, and the app fetches
+  `/v1/inbox` next to it: twice in the first 20 s, then at growing intervals
+  until the answer is in, never otherwise. An answer is a normal notification
+  (Do Not Disturb applies) with **Reply** and **Play aloud**; a reply stays in
+  the same conversation. Any other address works as a plain webhook.
+
 ## Setup
 
 1. Build & sideload (below), open the app, grant mic access.
@@ -115,6 +122,10 @@ JDK 17+ and Android SDK platform 36 (`local.properties` → `sdk.dir=...`).
 ./gradlew assembleDebug
 # app/build/outputs/apk/debug/app-debug.apk
 ```
+
+`./gradlew assembleBeta` builds the same app as "Wrist Hook 2" with its own id,
+so it installs next to the regular one. It takes its address over adb
+(the `SET_WEBHOOK` broadcast above, sent to `com.rusyn.wristhook.beta`).
 
 Sideload to the watch over wireless adb: enable Developer options (tap Build
 number 7×), turn on **Wireless debugging**, then:

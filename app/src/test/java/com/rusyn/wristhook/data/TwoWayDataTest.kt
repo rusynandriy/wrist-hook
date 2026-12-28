@@ -56,9 +56,18 @@ class TwoWayDataTest {
 
     @Test fun `a failure is told once`() {
         val store = AnswerStore(File(tmp.root, "f.json"))
+        store.noteSent(1)
         val failed = reply(0, pending = """{"note":"n9","state":"failed"}""")
         assertEquals(1, store.accept(failed).failures)
         assertEquals(0, store.accept(failed).failures)
+    }
+
+    @Test fun `a fresh install files old answers without buzzing for them`() {
+        val store = AnswerStore(File(tmp.root, "n.json"))
+        assertTrue(store.accept(reply(9, answer(8) + "," + answer(9))).answers.isEmpty())
+        assertEquals(2, store.load().answers.size)
+        store.noteSent(1)
+        assertEquals(1, store.accept(reply(10, answer(10))).answers.size)
     }
 
     @Test fun `only the newest answers are kept, and a broken file is not fatal`() {

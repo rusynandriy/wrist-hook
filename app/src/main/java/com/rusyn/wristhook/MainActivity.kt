@@ -158,9 +158,9 @@ class MainActivity : ComponentActivity() {
         // Deliver anything left over from earlier failed sends (and pull in
         // notes stranded by older builds). Off-main: WorkManager init hits disk.
         lifecycleScope.launch(Dispatchers.IO) { Outbox.schedule(applicationContext) }
-        // Opening the app is also a look for answers; it buzzes only for one that is not on screen already.
+        // Opening the app is also a look for answers.
         lifecycleScope.launch(Dispatchers.IO) {
-            AnswerCheck.look(applicationContext, notify = true)
+            AnswerCheck.look(applicationContext)
             refreshAnswers()
         }
         refreshAnswers()
@@ -217,6 +217,16 @@ class MainActivity : ComponentActivity() {
         // Re-entry from the tile/complication while already alive: start a fresh
         // note if we're not busy recording or sending.
         if (idle) proceed()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AnswerCheck.setAppOpen(applicationContext, true)
+    }
+
+    override fun onStop() {
+        AnswerCheck.setAppOpen(applicationContext, false)
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -360,6 +370,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showAnswer(answer: Answer, play: Boolean) {
         screen = Screen.ShowAnswer(answer)
+        AnswerCheck.seen(answer.conv)
         AnswerNotifier.dismiss(this, answer.conv)
         if (play || speakAnswers) speaker.say(answer.short)
     }

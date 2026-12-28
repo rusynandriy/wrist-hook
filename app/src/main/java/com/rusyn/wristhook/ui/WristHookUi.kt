@@ -353,9 +353,6 @@ private fun IdleMenu(
             )
         }
         item { FullWidthChip(stringResource(R.string.action_record_again), onRecordAgain) }
-        if (onOpenAnswers != null) {
-            item { FullWidthChip(stringResource(R.string.action_answers), onOpenAnswers, secondary = true) }
-        }
         if (undoTakeSec != null) {
             item {
                 FullWidthChip(
@@ -364,6 +361,9 @@ private fun IdleMenu(
                     secondary = true,
                 )
             }
+        }
+        if (onOpenAnswers != null) {
+            item { FullWidthChip(stringResource(R.string.action_answers), onOpenAnswers, secondary = true) }
         }
         item { FullWidthChip(stringResource(R.string.action_settings), onOpenSettings, secondary = true) }
         item { FullWidthChip(stringResource(R.string.action_close), onClose, secondary = true) }

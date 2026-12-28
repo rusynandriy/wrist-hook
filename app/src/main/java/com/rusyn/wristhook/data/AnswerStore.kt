@@ -55,7 +55,10 @@ class AnswerStore(private val file: File) {
 
     fun noteSent(now: Long) = synchronized(LOCK) { save(load().copy(waitingSince = now)) }
 
-    /** Files an inbox reply and says what he has not seen yet. Two overlapping checks report each answer once. */
+    /**
+     * Files an inbox reply and says what he has not seen yet. Two overlapping checks report each answer once.
+     * A fresh install that has sent nothing takes in old answers without calling them news.
+     */
     fun accept(inbox: Inbox): News = synchronized(LOCK) {
         val s = load()
         val fresh = inbox.answers.filter { it.seq > s.since }
@@ -68,7 +71,7 @@ class AnswerStore(private val file: File) {
                 toldFailed = (failed + s.toldFailed).take(MAX_KEPT),
             )
         )
-        News(fresh, failed.size)
+        if (s.since == 0L && s.waitingSince == null) News(emptyList(), 0) else News(fresh, failed.size)
     }
 
     private fun save(s: State) {

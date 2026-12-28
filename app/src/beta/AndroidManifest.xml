@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Beta: the address and token are set over adb while installing. DUMP is held by the adb shell and never by
+     ordinary apps, so nothing else on the watch can change where recordings go. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <receiver
+            android:name=".SetWebhookReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            tools:replace="android:exported">
+            <intent-filter>
+                <action android:name="com.rusyn.wristhook.SET_WEBHOOK" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
