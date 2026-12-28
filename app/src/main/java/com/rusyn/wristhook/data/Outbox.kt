@@ -9,6 +9,8 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.rusyn.wristhook.answers.AnswerCheck
+import com.rusyn.wristhook.net.TwoWay
 import com.rusyn.wristhook.net.Uploader
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -119,6 +121,7 @@ class OutboxWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 val result = Uploader.upload(ctx, settings.webhookUrl, settings.authHeader, file)
                 if (result.isSuccess) {
                     file.delete()
+                    if (TwoWay.isTwoWay(settings.webhookUrl)) AnswerCheck.noteSent(ctx)
                     continue
                 }
                 failed++

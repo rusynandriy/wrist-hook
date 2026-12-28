@@ -18,6 +18,7 @@ class SettingsRepository(private val context: Context) {
         val autoStopOnSilence: Boolean,
         val maxRecordSec: Int,
         val accent: String,
+        val speakAnswers: Boolean,
     )
 
     suspend fun load(): Settings {
@@ -29,6 +30,7 @@ class SettingsRepository(private val context: Context) {
             maxRecordSec = prefs[KEY_MAX_RECORD_SEC]
                 ?.takeIf { it in MAX_RECORD_OPTIONS_SEC } ?: DEFAULT_MAX_RECORD_SEC,
             accent = prefs[KEY_ACCENT] ?: DEFAULT_ACCENT,
+            speakAnswers = prefs[KEY_SPEAK_ANSWERS] ?: false,
         )
     }
 
@@ -52,6 +54,10 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[KEY_ACCENT] = value }
     }
 
+    suspend fun setSpeakAnswers(value: Boolean) {
+        context.dataStore.edit { it[KEY_SPEAK_ANSWERS] = value }
+    }
+
     companion object {
         // Blank by default: set your webhook URL on first launch (settings screen),
         // over adb (SetWebhookReceiver), or via the pairing flow.
@@ -73,5 +79,6 @@ class SettingsRepository(private val context: Context) {
         private val KEY_AUTO_STOP = booleanPreferencesKey("auto_stop_silence")
         private val KEY_MAX_RECORD_SEC = intPreferencesKey("max_record_sec")
         private val KEY_ACCENT = stringPreferencesKey("accent")
+        private val KEY_SPEAK_ANSWERS = booleanPreferencesKey("speak_answers")
     }
 }

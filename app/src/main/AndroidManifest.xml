@@ -12,6 +12,15 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Two-way endpoints only: show an answer, and look for it a few times after a note is sent. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
     <!-- allowBackup=false: settings hold the webhook URL and an optional auth
          secret; keep them out of cloud backups. Cleartext HTTP is banned via
@@ -76,6 +85,8 @@
                 android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
                 android:value="0" />
         </service>
+
+        <receiver android:name=".answers.AnswerCheckReceiver" android:exported="false" />
 
         <!-- Set the webhook URL over adb (SET_WEBHOOK broadcast with a "url"
              string extra; see README). Not exported here: an exported receiver

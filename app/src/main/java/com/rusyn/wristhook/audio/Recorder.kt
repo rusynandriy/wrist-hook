@@ -2,6 +2,7 @@ package com.rusyn.wristhook.audio
 
 import android.content.Context
 import android.media.MediaRecorder
+import com.rusyn.wristhook.data.NoteName
 import com.rusyn.wristhook.data.Outbox
 import java.io.File
 
@@ -33,15 +34,16 @@ class Recorder {
 
     /**
      * Starts recording into a new file and returns it.
+     * [conv] continues an earlier conversation; null starts a new one.
      * [onMaxDuration] fires (on an arbitrary thread) if [maxDurationMs] is hit.
      *
      * The cap is fixed at prepare() time, so the caller passes the largest
      * allowed value when the user's setting isn't loaded yet and enforces the
      * real limit itself (MainActivity's amplitude monitor does this).
      */
-    fun start(context: Context, maxDurationMs: Int, onMaxDuration: () -> Unit): File {
+    fun start(context: Context, maxDurationMs: Int, conv: String? = null, onMaxDuration: () -> Unit): File {
         check(recorder == null) { "Already recording" }
-        val out = File(Outbox.recordingDir(context), "note-${System.currentTimeMillis()}.m4a")
+        val out = File(Outbox.recordingDir(context), NoteName.create(conv).fileName)
         val r = MediaRecorder(context)
         try {
             // VOICE_RECOGNITION requests the raw primary mic tuned for speech, with

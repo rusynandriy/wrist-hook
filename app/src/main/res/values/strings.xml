@@ -53,6 +53,20 @@
     <string name="error_queued">Saved. Sends automatically once online.\n%1$s</string>
     <string name="error_file_gone">Audio file no longer exists</string>
 
+    <string name="action_reply">Reply</string>
+    <string name="action_play">Play aloud</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_answers">Answers</string>
+    <string name="status_replying_to">to %1$s</string>
+    <string name="status_sent_to">Sent to %1$s</string>
+    <string name="channel_answers">Answers</string>
+    <string name="answer_failed_title">No answer</string>
+    <string name="answer_failed_text">Nobody could answer your last note. The recording is saved.</string>
+    <string name="label_speak_answers">Read answers aloud</string>
+    <string name="value_speak_on">When I open one</string>
+    <string name="value_speak_off">Only when I tap Play</string>
+    <string name="error_no_voice">This watch has no voice installed</string>
+
     <string name="tile_title">Wrist Hook</string>
     <string name="tile_button">Record</string>
 
