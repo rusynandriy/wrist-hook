@@ -48,6 +48,7 @@ import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
 import com.rusyn.wristhook.R
 import com.rusyn.wristhook.Screen
+import com.rusyn.wristhook.data.Answer
 import kotlinx.coroutines.delay
 
 /** Accent presets selectable in settings; keys match SettingsRepository.ACCENT_OPTIONS. */
@@ -88,6 +89,16 @@ fun WristHookApp(
     maxRecordSec: Int,
     accent: String,
     recordingStartedAt: Long,
+    replyTo: String?,
+    speaking: Boolean,
+    speakAnswers: Boolean,
+    haveAnswers: Boolean,
+    twoWay: Boolean,
+    onReply: (Answer) -> Unit,
+    onPlay: (Answer) -> Unit,
+    onOpenAnswer: (Answer) -> Unit,
+    onOpenAnswers: () -> Unit,
+    onToggleSpeak: () -> Unit,
     onStopAndSend: () -> Unit,
     onCancelRecording: () -> Unit,
     onSendNow: () -> Unit,
@@ -121,6 +132,7 @@ fun WristHookApp(
                 when {
                     showSettings -> SettingsScreen(
                         webhookUrl, authHeader, autoStopOnSilence, maxRecordSec, accent,
+                        if (twoWay) speakAnswers else null, onToggleSpeak,
                         onEditUrl, onEditAuth, onPairCode, onToggleAutoStop,
                         onCycleMaxRecord, onCycleAccent, onSettingsDone
                     )
@@ -128,15 +140,19 @@ fun WristHookApp(
                         stringResource(R.string.status_loading)
                     )
                     screen is Screen.Idle -> IdleMenu(
-                        onRecordAgain, undoTakeSec, onUndoCancel, onOpenSettings, onClose
+                        onRecordAgain, onOpenAnswers.takeIf { haveAnswers }, undoTakeSec, onUndoCancel, onOpenSettings, onClose
                     )
                     screen is Screen.NeedsPermission -> PermissionScreen(onRequestPermission)
                     screen is Screen.Recording -> RecordingScreen(
-                        recordingStartedAt, onStopAndSend, onCancelRecording
+                        recordingStartedAt, replyTo, onStopAndSend, onCancelRecording
                     )
                     screen is Screen.PendingSend -> PendingSendScreen(onSendNow, onCancelPendingSend)
                     screen is Screen.Sending -> SendingScreen()
-                    screen is Screen.Success -> SuccessScreen()
+                    screen is Screen.Success -> SuccessScreen(replyTo)
+                    screen is Screen.ShowAnswer -> AnswerScreen(
+                        screen.answer, speaking, { onReply(screen.answer) }, { onPlay(screen.answer) }, onClose
+                    )
+                    screen is Screen.Answers -> AnswerList(screen.list, onOpenAnswer)
                     screen is Screen.Error -> ErrorScreen(
                         screen.message, onRetry, onDiscard, onOpenSettings
                     )
@@ -150,6 +166,7 @@ fun WristHookApp(
 @Composable
 private fun RecordingScreen(
     startedAt: Long,
+    replyTo: String?,
     onStopAndSend: () -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -192,6 +209,13 @@ private fun RecordingScreen(
             style = MaterialTheme.typography.title2,
             modifier = Modifier.padding(top = 14.dp),
         )
+        if (replyTo != null) {
+            Text(
+                text = stringResource(R.string.status_replying_to, replyTo),
+                style = MaterialTheme.typography.caption1,
+                color = MaterialTheme.colors.primary,
+            )
+        }
         Text(
             text = stringResource(R.string.hint_tap_to_send),
             style = MaterialTheme.typography.caption1,
@@ -245,7 +269,7 @@ private fun SendingScreen() {
 }
 
 @Composable
-private fun SuccessScreen() {
+private fun SuccessScreen(replyTo: String?) {
     Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -265,7 +289,7 @@ private fun SuccessScreen() {
             )
         }
         Text(
-            text = stringResource(R.string.status_sent),
+            text = if (replyTo != null) stringResource(R.string.status_sent_to, replyTo) else stringResource(R.string.status_sent),
             style = MaterialTheme.typography.title3,
             modifier = Modifier.padding(top = 10.dp),
         )
@@ -311,6 +335,7 @@ private fun ErrorScreen(
 @Composable
 private fun IdleMenu(
     onRecordAgain: () -> Unit,
+    onOpenAnswers: (() -> Unit)?,
     undoTakeSec: Int?,
     onUndoCancel: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -328,6 +353,9 @@ private fun IdleMenu(
             )
         }
         item { FullWidthChip(stringResource(R.string.action_record_again), onRecordAgain) }
+        if (onOpenAnswers != null) {
+            item { FullWidthChip(stringResource(R.string.action_answers), onOpenAnswers, secondary = true) }
+        }
         if (undoTakeSec != null) {
             item {
                 FullWidthChip(
@@ -339,6 +367,66 @@ private fun IdleMenu(
         }
         item { FullWidthChip(stringResource(R.string.action_settings), onOpenSettings, secondary = true) }
         item { FullWidthChip(stringResource(R.string.action_close), onClose, secondary = true) }
+    }
+}
+
+/** Who, the short answer, Reply and Play. The full text sits below for whoever scrolls. */
+@Composable
+private fun AnswerScreen(
+    answer: Answer,
+    speaking: Boolean,
+    onReply: () -> Unit,
+    onPlay: () -> Unit,
+    onClose: () -> Unit,
+) {
+    ScalingLazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 28.dp),
+        autoCentering = null,
+    ) {
+        item {
+            Text(answer.from, style = MaterialTheme.typography.caption1, color = MaterialTheme.colors.primary)
+        }
+        item {
+            Text(
+                text = answer.short,
+                style = MaterialTheme.typography.body1,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
+        item { FullWidthChip(stringResource(R.string.action_reply), onReply) }
+        item { FullWidthChip(stringResource(if (speaking) R.string.action_stop else R.string.action_play), onPlay, secondary = true) }
+        if (answer.full.isNotBlank() && answer.full != answer.short) {
+            item {
+                Text(
+                    text = answer.full,
+                    style = MaterialTheme.typography.body2,
+                    color = MaterialTheme.colors.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            }
+        }
+        item { FullWidthChip(stringResource(R.string.action_close), onClose, secondary = true) }
+    }
+}
+
+@Composable
+private fun AnswerList(list: List<Answer>, onOpen: (Answer) -> Unit) {
+    ScalingLazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 24.dp),
+    ) {
+        item { Text(stringResource(R.string.action_answers), style = MaterialTheme.typography.title3) }
+        items(list.size) { i ->
+            Chip(
+                onClick = { onOpen(list[i]) },
+                label = { Text(list[i].from) },
+                secondaryLabel = { Text(list[i].short, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                colors = ChipDefaults.secondaryChipColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
@@ -374,6 +462,8 @@ private fun SettingsScreen(
     autoStopOnSilence: Boolean,
     maxRecordSec: Int,
     accent: String,
+    speakAnswers: Boolean?, // null: this address doesn't answer
+    onToggleSpeak: () -> Unit,
     onEditUrl: () -> Unit,
     onEditAuth: () -> Unit,
     onPairCode: () -> Unit,
@@ -452,6 +542,17 @@ private fun SettingsScreen(
                 colors = ChipDefaults.secondaryChipColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+        if (speakAnswers != null) {
+            item {
+                Chip(
+                    onClick = onToggleSpeak,
+                    label = { Text(stringResource(R.string.label_speak_answers)) },
+                    secondaryLabel = { Text(stringResource(if (speakAnswers) R.string.value_speak_on else R.string.value_speak_off)) },
+                    colors = ChipDefaults.secondaryChipColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
         item {
             Chip(

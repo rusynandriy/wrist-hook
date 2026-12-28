@@ -2,6 +2,7 @@ package com.rusyn.wristhook.net
 
 import android.content.Context
 import android.net.Network
+import com.rusyn.wristhook.data.NoteName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Dns
@@ -39,6 +40,10 @@ object Uploader {
             .build()
     }
 
+    private val quickClient: OkHttpClient by lazy {
+        client.newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build()
+    }
+
     /** Builds the client (thread pools, TLS setup) ahead of the first send. */
     suspend fun prewarm() = withContext(Dispatchers.IO) { client }
 
@@ -55,25 +60,37 @@ object Uploader {
                 // Belt and braces with the manifest's cleartext ban: never send
                 // audio (or the Authorization header) over plain HTTP.
                 if (!parsed.isHttps) throw IOException("Webhook URL must be https")
-                val request = buildRequest(parsed, url, authHeader, file)
-
-                if (StandaloneNetwork.defaultIsUsable(context)) {
-                    try {
-                        return@runCatching execute(client, request)
-                    } catch (e: HttpStatusException) {
-                        throw e
-                    } catch (e: IOException) {
-                        // Default network vanished mid-send (phone walked out of
-                        // range): fall through and try the watch's own radios.
-                    }
-                }
-                StandaloneNetwork.withWifiOrCellular(context) { network ->
-                    execute(clientOn(network), request)
-                } ?: throw IOException(
-                    "No connection: phone away and Wi-Fi/LTE didn't come up"
+                send(
+                    context,
+                    if (TwoWay.isTwoWay(url)) TwoWay.noteRequest(parsed, authHeader, file)
+                    else buildRequest(parsed, url, authHeader, file),
                 )
+                Unit
             }
         }
+
+    /**
+     * Sends [request] over the default network, or the watch's own Wi-Fi/LTE when that is missing or dies, and
+     * returns the body of a 2xx reply. [quick] is for small background requests: they give up sooner.
+     */
+    internal suspend fun send(context: Context, request: Request, quick: Boolean = false): String {
+        val base = if (quick) quickClient else client
+        if (StandaloneNetwork.defaultIsUsable(context)) {
+            try {
+                return execute(base, request)
+            } catch (e: HttpStatusException) {
+                throw e
+            } catch (e: IOException) {
+                // Default network vanished mid-send (phone walked out of
+                // range): fall through and try the watch's own radios.
+            }
+        }
+        return StandaloneNetwork.withWifiOrCellular(context) { network ->
+            execute(clientOn(base, network), request)
+        } ?: throw IOException(
+            "No connection: phone away and Wi-Fi/LTE didn't come up"
+        )
+    }
 
     private fun buildRequest(
         parsed: okhttp3.HttpUrl,
@@ -89,7 +106,7 @@ object Uploader {
             }
             .addFormDataPart(
                 "file",
-                file.name,
+                "note-${NoteName.of(file.name).recordedAt}.m4a",
                 file.asRequestBody("audio/mp4".toMediaType())
             )
             .build()
@@ -102,8 +119,8 @@ object Uploader {
     }
 
     /** A client whose sockets and DNS go over [network] rather than the default. */
-    private fun clientOn(network: Network): OkHttpClient =
-        client.newBuilder()
+    private fun clientOn(base: OkHttpClient, network: Network): OkHttpClient =
+        base.newBuilder()
             .socketFactory(network.socketFactory)
             .dns(object : Dns {
                 override fun lookup(hostname: String): List<InetAddress> =
@@ -111,12 +128,13 @@ object Uploader {
             })
             .build()
 
-    private fun execute(http: OkHttpClient, request: Request) {
+    private fun execute(http: OkHttpClient, request: Request): String =
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 val snippet = response.body?.string().orEmpty().take(120)
                 throw HttpStatusException("HTTP ${response.code} $snippet".trim())
             }
+            // 2xx = delivered, even if the reply text is cut off: failing here would send the note again.
+            runCatching { response.body?.string() }.getOrNull().orEmpty()
         }
-    }
 }

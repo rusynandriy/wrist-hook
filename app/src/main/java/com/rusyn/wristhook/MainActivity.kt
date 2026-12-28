@@ -18,11 +18,18 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.wear.input.RemoteInputIntentHelper
+import com.rusyn.wristhook.answers.AnswerCheck
+import com.rusyn.wristhook.answers.AnswerNotifier
+import com.rusyn.wristhook.answers.Speaker
 import com.rusyn.wristhook.audio.Recorder
+import com.rusyn.wristhook.data.Answer
+import com.rusyn.wristhook.data.AnswerStore
 import com.rusyn.wristhook.data.HeldTakes
+import com.rusyn.wristhook.data.NoteName
 import com.rusyn.wristhook.data.Outbox
 import com.rusyn.wristhook.data.SettingsRepository
 import com.rusyn.wristhook.net.Pairing
+import com.rusyn.wristhook.net.TwoWay
 import com.rusyn.wristhook.net.Uploader
 import com.rusyn.wristhook.ui.WristHookApp
 import com.rusyn.wristhook.util.Haptics
@@ -41,6 +48,8 @@ sealed interface Screen {
     data object PendingSend : Screen
     data object Sending : Screen
     data object Success : Screen
+    data class ShowAnswer(val answer: Answer) : Screen
+    data class Answers(val list: List<Answer>) : Screen
     data class Error(val message: String) : Screen
 }
 
@@ -58,6 +67,19 @@ class MainActivity : ComponentActivity() {
     private var autoStopOnSilence by mutableStateOf(SettingsRepository.DEFAULT_AUTO_STOP)
     private var maxRecordSec by mutableStateOf(SettingsRepository.DEFAULT_MAX_RECORD_SEC)
     private var accent by mutableStateOf(SettingsRepository.DEFAULT_ACCENT)
+    private var speakAnswers by mutableStateOf(false)
+    private var speaking by mutableStateOf(false)
+    private var haveAnswers by mutableStateOf(false)
+    // Who a reply goes to while recording one; null for a new conversation.
+    private var replyTo by mutableStateOf<Answer?>(null)
+    private lateinit var answers: AnswerStore
+    private val speaker by lazy {
+        Speaker(
+            this,
+            onChange = { runOnUiThread { speaking = it } },
+            onUnavailable = { runOnUiThread { Toast.makeText(this, R.string.error_no_voice, Toast.LENGTH_SHORT).show() } },
+        )
+    }
     private var lastFile: File? = null
     private var prefsLoaded = false
     private var amplitudeJob: Job? = null
@@ -71,6 +93,9 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) proceed() else screen = Screen.NeedsPermission
         }
+
+    private val notifyLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { finish() }
 
     private val urlInputLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -96,6 +121,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        answers = AnswerStore.forApp(applicationContext)
         // Start capturing IMMEDIATELY — nothing runs before this except the
         // permission check. The webhook URL is only needed at send time
         // (seconds later), so we never block the mic on the settings disk
@@ -103,7 +129,7 @@ class MainActivity : ComponentActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         ) {
-            startRecording()
+            if (!openAnswer(intent)) startRecording()
         } else {
             screen = Screen.NeedsPermission
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -123,12 +149,21 @@ class MainActivity : ComponentActivity() {
             autoStopOnSilence = loaded.autoStopOnSilence
             maxRecordSec = loaded.maxRecordSec
             accent = loaded.accent
+            speakAnswers = loaded.speakAnswers
             prefsLoaded = true
+            // "Read aloud" may only be known now that an answer is already on screen.
+            (screen as? Screen.ShowAnswer)?.let { if (speakAnswers && !speaking) speaker.say(it.answer.short) }
         }
         lifecycleScope.launch { Uploader.prewarm() }
         // Deliver anything left over from earlier failed sends (and pull in
         // notes stranded by older builds). Off-main: WorkManager init hits disk.
         lifecycleScope.launch(Dispatchers.IO) { Outbox.schedule(applicationContext) }
+        // Opening the app is also a look for answers; it buzzes only for one that is not on screen already.
+        lifecycleScope.launch(Dispatchers.IO) {
+            AnswerCheck.look(applicationContext, notify = true)
+            refreshAnswers()
+        }
+        refreshAnswers()
         // Age out old cancelled takes; whatever is left can still be undone.
         refreshHeldTake(prune = true)
 
@@ -142,11 +177,21 @@ class MainActivity : ComponentActivity() {
                 maxRecordSec = maxRecordSec,
                 accent = accent,
                 recordingStartedAt = recordingStartedAt,
+                replyTo = replyTo?.from,
+                speaking = speaking,
+                speakAnswers = speakAnswers,
+                haveAnswers = haveAnswers,
+                twoWay = TwoWay.isTwoWay(webhookUrl),
+                onReply = ::reply,
+                onPlay = ::togglePlay,
+                onOpenAnswer = { showAnswer(it, play = false) },
+                onOpenAnswers = { screen = Screen.Answers(answers.load().answers) },
+                onToggleSpeak = ::toggleSpeak,
                 onStopAndSend = ::stopAndArm,
                 onCancelRecording = ::cancelRecording,
                 onSendNow = ::sendNow,
                 onCancelPendingSend = ::cancelPendingSend,
-                onRecordAgain = ::startRecording,
+                onRecordAgain = { startRecording() },
                 undoTakeSec = if (heldTake != null) heldTakeSec else null,
                 onUndoCancel = ::undoCancel,
                 onRetry = ::retryUpload,
@@ -167,14 +212,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val idle = screen is Screen.Success || screen is Screen.Idle || screen is Screen.ShowAnswer || screen is Screen.Answers
+        if (idle && openAnswer(intent)) return
         // Re-entry from the tile/complication while already alive: start a fresh
         // note if we're not busy recording or sending.
-        if (screen is Screen.Success || screen is Screen.Idle) proceed()
+        if (idle) proceed()
     }
 
     override fun onDestroy() {
         amplitudeJob?.cancel()
         pendingSendJob?.cancel()
+        speaker.release()
         // Killed mid-recording: keep the take for undo if anything valid was captured.
         recorder.cancel()?.let { heldTakes.hold(it) }
         super.onDestroy()
@@ -196,14 +244,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startRecording() {
+    /** [to] continues that answer's conversation; the note then goes to whoever gave it. */
+    private fun startRecording(to: Answer? = null) {
         if (recorder.isRecording) return
         pendingSendJob?.cancel()
+        speaker.stop()
+        replyTo = to
         try {
             // The prepare()-time cap is the hard ceiling; the user's configured
             // max length is enforced by the monitor below (settings may still be
             // loading at this point — recording never waits for them).
-            lastFile = recorder.start(this, Recorder.HARD_CAP_MS) { runOnUiThread { stopAndArm() } }
+            lastFile = recorder.start(this, Recorder.HARD_CAP_MS, to?.conv) { runOnUiThread { stopAndArm() } }
             recordingStartedAt = SystemClock.elapsedRealtime()
             Haptics.recordingStarted(this)
             screen = Screen.Recording
@@ -293,6 +344,39 @@ class MainActivity : ComponentActivity() {
         screen = Screen.Idle
     }
 
+    // ---- answers
+
+    /** Handles a tap on an answer notification. False: nothing to show, carry on as a normal launch. */
+    private fun openAnswer(intent: Intent?): Boolean {
+        val action = intent?.action
+        if (action != ACTION_ANSWER && action != ACTION_REPLY && action != ACTION_PLAY) return false
+        val conv = intent.getStringExtra(EXTRA_CONV)?.takeIf(NoteName::isId) ?: return false
+        val answer = answers.load().answers.firstOrNull { it.conv == conv } ?: return false
+        setIntent(Intent()) // so a recreated activity doesn't replay the tap
+        AnswerNotifier.dismiss(this, conv)
+        if (action == ACTION_REPLY) startRecording(answer) else showAnswer(answer, play = action == ACTION_PLAY)
+        return true
+    }
+
+    private fun showAnswer(answer: Answer, play: Boolean) {
+        screen = Screen.ShowAnswer(answer)
+        AnswerNotifier.dismiss(this, answer.conv)
+        if (play || speakAnswers) speaker.say(answer.short)
+    }
+
+    private fun reply(answer: Answer) = startRecording(answer)
+
+    private fun togglePlay(answer: Answer) = if (speaking) speaker.stop() else speaker.say(answer.short)
+
+    private fun toggleSpeak() {
+        speakAnswers = !speakAnswers
+        lifecycleScope.launch { settings.setSpeakAnswers(speakAnswers) }
+    }
+
+    private fun refreshAnswers() {
+        lifecycleScope.launch { haveAnswers = withContext(Dispatchers.IO) { answers.load().answers.isNotEmpty() } }
+    }
+
     private fun toggleAutoStop() {
         val next = !autoStopOnSilence
         autoStopOnSilence = next
@@ -337,12 +421,16 @@ class MainActivity : ComponentActivity() {
                 .onSuccess {
                     queued.delete()
                     lastFile = null
+                    if (TwoWay.isTwoWay(webhookUrl)) withContext(Dispatchers.IO) { AnswerCheck.noteSent(applicationContext) }
                     // Flush anything older still waiting in the outbox.
                     launch(Dispatchers.IO) { Outbox.schedule(applicationContext) }
                     Haptics.sendSucceeded(this@MainActivity)
                     screen = Screen.Success
                     delay(1500)
-                    finish()
+                    // Ask once, after a note is safely sent: without it an answer waits silently in the app.
+                    if (TwoWay.isTwoWay(webhookUrl) && !AnswerNotifier.allowed(this@MainActivity)) {
+                        notifyLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else finish()
                 }
                 .onFailure { e ->
                     // The note stays in the outbox and the worker keeps retrying it
@@ -505,6 +593,11 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val KEY_INPUT = "wristhook_input"
+
+        const val ACTION_ANSWER = "com.rusyn.wristhook.ANSWER"
+        const val ACTION_REPLY = "com.rusyn.wristhook.REPLY"
+        const val ACTION_PLAY = "com.rusyn.wristhook.PLAY"
+        const val EXTRA_CONV = "conv"
 
         // Live level + silence detection. MediaRecorder amplitude is 0..32767;
         // thresholds are conservative and may want on-device tuning.

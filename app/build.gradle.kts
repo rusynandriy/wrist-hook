@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -14,13 +15,33 @@ android {
         applicationId = "com.rusyn.wristhook"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
+    }
+
+    // keystore.properties (not in git): storeFile, storePassword, keyAlias, keyPassword
+    val keystore = rootProject.file("keystore.properties")
+    if (keystore.exists()) {
+        val p = Properties().apply { keystore.inputStream().use { load(it) } }
+        signingConfigs.create("local") {
+            storeFile = file(p.getProperty("storeFile"))
+            storePassword = p.getProperty("storePassword")
+            keyAlias = p.getProperty("keyAlias")
+            keyPassword = p.getProperty("keyPassword")
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+        }
+        // Same app under its own name and id, so it installs next to the one in daily use.
+        create("beta") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".beta"
+            versionNameSuffix = "-beta1"
+            matchingFallbacks += "release"
+            signingConfig = signingConfigs.findByName("local") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -77,4 +98,5 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // android.jar only has stubs
 }

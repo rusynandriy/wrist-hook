@@ -8,3 +8,4 @@ BUILD_SPEC.md
 *.iml
 captures/
 .kotlin/
+keystore.properties
